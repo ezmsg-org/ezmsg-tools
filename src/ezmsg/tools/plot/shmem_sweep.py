@@ -59,6 +59,7 @@ class ShmemSweepWidget(QtWidgets.QWidget):
         amplitude_scale: float = 1.0,
         autoscale: bool = True,
         y_range: float | None = None,
+        center_rows: bool = False,
         n_visible: int | None = None,
         poll_hz: float | None = None,
         max_fps: float | None = None,
@@ -69,9 +70,13 @@ class ShmemSweepWidget(QtWidgets.QWidget):
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        # Time span and amplitude scales for the next plot built; see sweep_scale.
+        # Time span, amplitude scales and row centring for the next plot built; see sweep_scale.
         self._scale: dict[str, typing.Any] = dict(
-            display_dur=display_dur, amplitude_scale=amplitude_scale, autoscale=autoscale, y_range=y_range
+            display_dur=display_dur,
+            amplitude_scale=amplitude_scale,
+            autoscale=autoscale,
+            y_range=y_range,
+            center_rows=center_rows,
         )
         self._n_visible = n_visible
         self._max_fps = max_fps
@@ -113,12 +118,12 @@ class ShmemSweepWidget(QtWidgets.QWidget):
 
     @property
     def sweep_scale(self) -> dict[str, typing.Any]:
-        """The time span and amplitude scales in force, keyed like ``__init__``.
+        """The time span, amplitude scales and row centring in force, keyed like ``__init__``.
 
-        ``display_dur``, ``amplitude_scale``, ``autoscale`` and ``y_range`` (the
-        fixed half-row span, ``None`` while autoscaling): the live plot's, or
-        the configured ones before the plot exists. Pass them back to
-        ``__init__`` to restore a view the user left.
+        ``display_dur``, ``amplitude_scale``, ``autoscale``, ``y_range`` (the
+        fixed half-row span, ``None`` while autoscaling) and ``center_rows``:
+        the live plot's, or the configured ones before the plot exists. Pass
+        them back to ``__init__`` to restore a view the user left.
         """
         buf = getattr(self._sweep, "sweep_buffer", None)
         if buf is None:
@@ -129,6 +134,7 @@ class ShmemSweepWidget(QtWidgets.QWidget):
             amplitude_scale=float(buf.amplitude_scale),
             autoscale=autoscale,
             y_range=None if autoscale else float(buf.y_range),
+            center_rows=bool(buf.center_rows),
         )
 
     @property
