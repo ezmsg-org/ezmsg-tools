@@ -91,14 +91,16 @@ def widget():
     from PySide6 import QtWidgets
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841 - must outlive the widget
-    w = _mod.ShmemSweepWidget("test-sweep-scale", display_dur=2.0, amplitude_scale=3.0, autoscale=False, y_range=4.0)
+    w = _mod.ShmemSweepWidget(
+        "test-sweep-scale", display_dur=2.0, amplitude_scale=3.0, autoscale=False, y_range=4.0, center_rows=True
+    )
     w._timer.stop()
     yield w
     w.shutdown()
 
 
 def test_scale_is_configured_before_the_plot_exists(widget):
-    scale = dict(display_dur=2.0, amplitude_scale=3.0, autoscale=False, y_range=4.0)
+    scale = dict(display_dur=2.0, amplitude_scale=3.0, autoscale=False, y_range=4.0, center_rows=True)
     assert widget.sweep_scale == scale
     config = widget._config_for(shape())
     assert {k: getattr(config, k) for k in scale} == scale
@@ -106,11 +108,14 @@ def test_scale_is_configured_before_the_plot_exists(widget):
 
 def test_scale_follows_the_live_plot_into_the_next_build(widget):
     """What the user changed on the plot is what a rebuilt plot starts from."""
-    buf = SimpleNamespace(display_dur=8.0, amplitude_scale=0.5, autoscale=True, y_range=9.0)
+    buf = SimpleNamespace(display_dur=8.0, amplitude_scale=0.5, autoscale=True, y_range=9.0, center_rows=False)
     widget._sweep = SimpleNamespace(sweep_buffer=buf)
     try:
-        assert widget.sweep_scale == dict(display_dur=8.0, amplitude_scale=0.5, autoscale=True, y_range=None)
+        assert widget.sweep_scale == dict(
+            display_dur=8.0, amplitude_scale=0.5, autoscale=True, y_range=None, center_rows=False
+        )
         assert widget._config_for(shape()).display_dur == 8.0
+        assert widget._config_for(shape()).center_rows is False  # the plot's, not the configured True
         buf.autoscale = False
         assert widget._config_for(shape()).y_range == 9.0
     finally:
