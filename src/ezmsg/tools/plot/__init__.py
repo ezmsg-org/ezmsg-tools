@@ -20,33 +20,41 @@ from .describe import (
     METRIC_KINDS,
     SWEEP_RENDERABLE_METRICS,
     MetricSpec,
+    SpectralShape,
     StreamShape,
     UnsupportedMetricError,
     describe_axisarray,
     describe_mirror,
+    describe_spectral_mirror,
     flatten_for_plot,
     metric_axis,
     require_sweep_renderable,
+    reshape_spectral_frames,
 )
 
 if typing.TYPE_CHECKING:  # pragma: no cover - import for type checkers only
     from .layout import ChannelLayoutCache, channel_layout
+    from .shmem_spectrum import ShmemSpectralWidget
     from .shmem_sweep import ShmemSweepWidget
 
 __all__ = [
     "METRIC_KINDS",
     "SWEEP_RENDERABLE_METRICS",
     "MetricSpec",
+    "ShmemSpectralWidget",
     "ShmemSweepWidget",
+    "SpectralShape",
     "StreamShape",
     "ChannelLayoutCache",
     "UnsupportedMetricError",
     "channel_layout",
     "describe_axisarray",
     "describe_mirror",
+    "describe_spectral_mirror",
     "flatten_for_plot",
     "metric_axis",
     "require_sweep_renderable",
+    "reshape_spectral_frames",
 ]
 
 
@@ -56,6 +64,10 @@ def __getattr__(name: str) -> typing.Any:
         from .shmem_sweep import ShmemSweepWidget
 
         return ShmemSweepWidget
+    if name == "ShmemSpectralWidget":
+        from .shmem_spectrum import ShmemSpectralWidget
+
+        return ShmemSpectralWidget
     if name in ("channel_layout", "ChannelLayoutCache"):
         from . import layout
 

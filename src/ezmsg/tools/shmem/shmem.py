@@ -502,7 +502,7 @@ class ShMemCircBuff(ez.Unit):
             fs = 1 / np.median(np.diff(axis.data)) if len(axis.data) > 1 else 100.0
         else:
             fs = 1 / axis.gain
-        return int(np.ceil(self.SETTINGS.buf_dur * fs))
+        return max(2, int(np.ceil(self.SETTINGS.buf_dur * fs)))
 
     def _get_msg_meta(self, msg: AxisArray) -> typing.Tuple[bytes, float, int, typing.Tuple[int, ...]]:
         """
@@ -641,14 +641,26 @@ class ShMemCircBuff(ez.Unit):
         write_stop = write_index + n_samples
 
         # Frames and times both land before write_index moves, so a reader
-        # never sees one without the other.
-        if write_stop > self.STATE.buffer_arr.shape[0]:
-            overflow = write_stop - self.STATE.buffer_arr.shape[0]
+        # never sees one without the other. Keep write_index strictly in
+        # [0, buf_len - 1] by wrapping on ``write_stop >= buf_len`` (leaving
+        # write_index == buf_len would disagree with the reader's modulo wrap
+        # to 0 and cause repeated re-reads of the entire ring until the next
+        # write lands).
+        buf_len = self.STATE.buffer_arr.shape[0]
+        if n_samples >= buf_len:
+            self.STATE.buffer_arr[:] = data[-buf_len:]
+            self.STATE.times_arr[:] = times[-buf_len:]
+            self.STATE.meta_struct.write_index = 0
+            self.STATE.meta_struct.wrap_counter += 1 + (n_samples - buf_len) // buf_len
+        elif write_stop >= buf_len:
+            overflow = write_stop - buf_len
             split = n_samples - overflow
             self.STATE.buffer_arr[write_index:] = data[:split]
-            self.STATE.buffer_arr[:overflow] = data[split:]
+            if overflow:
+                self.STATE.buffer_arr[:overflow] = data[split:]
             self.STATE.times_arr[write_index:] = times[:split]
-            self.STATE.times_arr[:overflow] = times[split:]
+            if overflow:
+                self.STATE.times_arr[:overflow] = times[split:]
             self.STATE.meta_struct.write_index = overflow
             self.STATE.meta_struct.wrap_counter += 1
         else:

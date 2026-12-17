@@ -391,31 +391,39 @@ class EZShmMirror:
 
         # -- From here, we should know we have a good connection to a valid buffer -- #
 
-        wrapped_since_last_read = self._mirror_state.meta_struct.wrap_counter - self._last_meta.wrap_counter
-        b_overflow = wrapped_since_last_read > 1 or (
-            wrapped_since_last_read == 1 and self._mirror_state.meta_struct.write_index >= self._read_index
-        )
+        meta = self._mirror_state.meta_struct
+        buf_len = int(meta.shape[0])
+        last_wrap = int(self._last_meta.wrap_counter)
+        # Snapshot (wrap_counter, write_index) consistently once per read.
+        # The writer updates write_index then wrap_counter on wrap, so seeing
+        # write_index < _read_index with wrap_counter still equal to last_wrap
+        # means the writer is mid-wrap; retry briefly until wrap_counter lands.
+        for _ in range(16):
+            wrap_counter = int(meta.wrap_counter)
+            write_index = int(meta.write_index)
+            if int(meta.wrap_counter) != wrap_counter or int(meta.write_index) != write_index:
+                continue
+            if wrap_counter == last_wrap and write_index < self._read_index:
+                continue
+            break
+
+        wrapped_since_last_read = wrap_counter - last_wrap
+        b_overflow = wrapped_since_last_read > 1 or (wrapped_since_last_read == 1 and write_index >= self._read_index)
 
         if b_overflow:
             # In case of overflow, start reading from the oldest available data
-            self._read_index = (self._mirror_state.meta_struct.write_index + 1) % self._mirror_state.meta_struct.shape[
-                0
-            ]
-            self._last_meta.wrap_counter = self._mirror_state.meta_struct.wrap_counter
+            self._read_index = (write_index + 1) % buf_len
+            self._last_meta.wrap_counter = wrap_counter
 
         # Calculate how many samples are available
         n_available = 0
         if self._mirror_state.buffer_arr is not None:
-            if self._mirror_state.meta_struct.write_index >= self._read_index:
-                n_available = self._mirror_state.meta_struct.write_index - self._read_index
+            if write_index >= self._read_index:
+                n_available = write_index - self._read_index
             else:
-                n_available = (
-                    self._mirror_state.meta_struct.shape[0]
-                    - self._read_index
-                    + self._mirror_state.meta_struct.write_index
-                )
+                n_available = buf_len - self._read_index + write_index
 
-        if n_available <= 1 or (n is not None and n_available < n):
+        if n_available == 0 or (n is not None and n_available < n):
             # Not enough samples available.
             # Return a null-slice of the buffer. This provides correct dimensions.
             return self._mirror_state.buffer_arr[:0], no_times, b_overflow
@@ -424,14 +432,14 @@ class EZShmMirror:
         if n is None:
             n = n_available
 
-        if (self._read_index + n) <= self._mirror_state.meta_struct.shape[0]:
+        if (self._read_index + n) <= buf_len:
             # Return a contiguous chunk
             t_slice = np.s_[max(0, self._read_index) : self._read_index + n]
             result = self._mirror_state.buffer_arr[t_slice, :]
             times = self._mirror_state.times_arr[t_slice].copy()
         else:
             # Split read into two chunks
-            n_after_wrap = n - (self._mirror_state.meta_struct.shape[0] - self._read_index)
+            n_after_wrap = n - (buf_len - self._read_index)
             result = np.concatenate(
                 (
                     self._mirror_state.buffer_arr[self._read_index :],
@@ -443,7 +451,7 @@ class EZShmMirror:
                 (self._mirror_state.times_arr[self._read_index :], self._mirror_state.times_arr[:n_after_wrap])
             )
 
-        self._read_index = (self._read_index + n) % self._mirror_state.meta_struct.shape[0]
-        self._last_meta.wrap_counter = self._mirror_state.meta_struct.wrap_counter
+        self._read_index = (self._read_index + n) % buf_len
+        self._last_meta.wrap_counter = wrap_counter
 
         return result, times, b_overflow

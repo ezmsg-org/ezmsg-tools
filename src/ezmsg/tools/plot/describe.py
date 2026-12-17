@@ -24,13 +24,16 @@ __all__ = [
     "METRIC_KINDS",
     "SWEEP_RENDERABLE_METRICS",
     "MetricSpec",
+    "SpectralShape",
     "StreamShape",
     "UnsupportedMetricError",
     "describe_axisarray",
     "describe_mirror",
+    "describe_spectral_mirror",
     "flatten_for_plot",
     "metric_axis",
     "require_sweep_renderable",
+    "reshape_spectral_frames",
 ]
 
 # Axis names an upstream aggregator might use for its per-sample tuple.
@@ -300,3 +303,99 @@ def flatten_for_plot(data: np.ndarray, shape: StreamShape) -> np.ndarray:
     if data.size == 0:
         return data.reshape((0,) + tail)
     return data.reshape((data.shape[0],) + tail)
+
+
+class SpectralShape(typing.NamedTuple):
+    """What a spectrum or spectrogram plot needs to know about a spectral stream."""
+
+    n_channels: int
+    n_bins: int
+    freq_min: float
+    freq_step: float
+    step_rate: float
+    channel_labels: list[str] | None
+    unit: str | None
+    freq_dim_index: int = 1
+    """Index of the frequency dimension in the rolled ``(time, ...)`` ring buffer."""
+
+    @property
+    def nyquist(self) -> float:
+        return self.freq_min + self.freq_step * max(self.n_bins - 1, 1)
+
+    @property
+    def srate(self) -> float:
+        return 2.0 * self.nyquist
+
+
+def _axis_offset(axis: typing.Any) -> float:
+    if axis is None:
+        return 0.0
+    offset = axis.get("offset") if isinstance(axis, dict) else getattr(axis, "offset", None)
+    return 0.0 if offset is None else float(offset)
+
+
+def describe_spectral_mirror(
+    mirror: typing.Any,
+    *,
+    freq_axis: str = "freq",
+    label_fields: typing.Sequence[str] = ("label",),
+) -> SpectralShape | None:
+    """Describe a spectral ``(time, freq, ch)`` stream from a connected :class:`EZShmMirror`."""
+    meta = mirror.meta
+    if meta is None or not meta.bvalid or meta.ndim < 2:
+        return None
+    axes = mirror.axes
+    dims = list(mirror.dims or [])
+    if axes is None or freq_axis not in dims:
+        return None
+
+    shape = tuple(int(v) for v in meta.shape[: meta.ndim])
+    freq_idx = dims.index(freq_axis)
+    if freq_idx == 0 or freq_idx >= len(shape):
+        return None
+
+    n_bins = int(shape[freq_idx])
+    if n_bins < 1:
+        return None
+
+    fax = axes.get(freq_axis)
+    freq_step = _axis_gain(fax)
+    if freq_step is None or freq_step <= 0:
+        return None
+    freq_min = _axis_offset(fax)
+
+    n_channels = 1
+    for i, size in enumerate(shape):
+        if i in (0, freq_idx):
+            continue
+        n_channels *= int(size)
+    n_channels = max(1, n_channels)
+
+    ch_data = _axis_data(axes.get("ch"))
+    labels = None
+    if ch_data is not None and ch_data.dtype.fields is not None:
+        labels = channel_names(ch_data, n_channels, fields=label_fields)
+
+    attrs = mirror.attrs or {}
+    unit = attrs.get("unit") if attrs else None
+    return SpectralShape(
+        n_channels=n_channels,
+        n_bins=n_bins,
+        freq_min=freq_min,
+        freq_step=freq_step,
+        step_rate=float(meta.srate or 0.0),
+        channel_labels=labels,
+        unit=None if unit is None else str(unit),
+        freq_dim_index=freq_idx,
+    )
+
+
+def reshape_spectral_frames(frames: np.ndarray, shape: SpectralShape) -> np.ndarray:
+    """Normalize a ring slice to ``(n_frames, n_bins, n_channels)`` float32."""
+    n_frames = frames.shape[0]
+    if frames.size == 0:
+        return np.empty((0, shape.n_bins, shape.n_channels), dtype=np.float32)
+    arr = frames
+    if shape.freq_dim_index != 1:
+        arr = np.moveaxis(arr, shape.freq_dim_index, 1)
+    return np.ascontiguousarray(arr.reshape(n_frames, shape.n_bins, shape.n_channels), dtype=np.float32)
